@@ -1,0 +1,23 @@
+#!/bin/bash
+
+# thematrix-screensaver: launcher
+#
+# Replaces Omarchy's omarchy-launch-screensaver from /usr/local/bin. Omarchy's
+# native screensaver can't change colors, so this opens one fullscreen foot
+# window per monitor, each running omarchy-thematrix-screensaver: ttfx matrix
+# rain in the active theme's accent color.
+#
+# Remove with the repo's uninstall.sh to go back to Omarchy's screensaver.
+
+if [[ ${1:-} != force && ${1:-} != --force ]] && omarchy-toggle-enabled screensaver-off; then
+  exit 0
+fi
+
+# Already running
+pgrep -f '[o]rg.omarchy.screensaver' >/dev/null && exit 0
+
+for monitor in $(hyprctl monitors -j | jq -r '.[] | select(.disabled | not) | .name'); do
+  # Only plain output names go into the Lua below
+  [[ $monitor =~ ^[A-Za-z0-9._-]+$ ]] || continue
+  hyprctl eval "hl.exec_cmd(\"foot --app-id=org.omarchy.screensaver -e /usr/local/bin/omarchy-thematrix-screensaver\", { monitor = \"$monitor\", fullscreen = true, no_anim = true, opaque = true })" >/dev/null
+done

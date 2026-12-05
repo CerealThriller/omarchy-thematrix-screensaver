@@ -1,0 +1,88 @@
+#!/bin/bash
+
+# thematrix-screensaver: one monitor's screensaver
+#
+# Runs ttfx matrix rain over ~/.config/omarchy/branding/screensaver.txt in the
+# active theme's accent color (falls back to TheMatrix green, #00FF41). Exits
+# on a key press, mouse movement, focus leaving the screensaver, or the
+# session locking.
+
+colors="$HOME/.local/state/omarchy/current/theme/colors.toml"
+
+# Read a "#RRGGBB" value from colors.toml, without the "#"
+theme_color() {
+  [[ -f $colors ]] || return
+  sed -n "s/^$1[[:space:]]*=[[:space:]]*\"#\([0-9A-Fa-f]\{6\}\)\".*/\1/p" "$colors" | head -1
+}
+
+# Scale a hex color's brightness by a percentage
+shade() {
+  local hex=$1 pct=$2
+  printf '%02x%02x%02x' $((16#${hex:0:2} * pct / 100)) $((16#${hex:2:2} * pct / 100)) $((16#${hex:4:2} * pct / 100))
+}
+
+accent=$(theme_color accent)
+accent=${accent:-00FF41}
+highlight=$(theme_color bright_foreground)
+highlight=${highlight:-D4FFE0}
+
+effect_args=(matrix
+  --highlight-color "$highlight"
+  --rain-color-gradient "$accent" "$(shade "$accent" 78)" "$(shade "$accent" 56)"
+  --final-gradient-stops "$accent" "$(shade "$accent" 56)")
+
+screensaver_in_focus() {
+  hyprctl activewindow -j | jq -e '.class == "org.omarchy.screensaver"' >/dev/null 2>&1
+}
+
+exit_screensaver() {
+  hyprctl eval 'hl.config({ cursor = { invisible = false } })' &>/dev/null || true
+  pkill -x ttfx 2>/dev/null
+  pkill -f '[o]rg.omarchy.screensaver' 2>/dev/null
+  exit 0
+}
+
+trap exit_screensaver SIGINT SIGTERM SIGHUP SIGQUIT
+
+printf '\033]11;rgb:00/00/00\007' # black background
+hyprctl eval 'hl.config({ cursor = { invisible = true } })' &>/dev/null
+
+tty=$(tty 2>/dev/null)
+
+# foot starts at 80x24 and resizes once Hyprland makes it fullscreen; ttfx
+# measures the terminal once, so wait for the resize first.
+deadline=$((SECONDS + 2))
+while ((SECONDS < deadline)) && [[ $(stty size 2>/dev/null) == "24 80" ]]; do
+  sleep 0.02
+done
+
+banner="$HOME/.config/omarchy/branding/screensaver.txt"
+# Opening the other monitors' windows moves focus, and Hyprland warps the
+# pointer with it, so only start watching the mouse once they're all open.
+mouse_armed_at=$((SECONDS + 2))
+cursor_start=""
+
+mouse_moved() {
+  if [[ -z $cursor_start ]]; then
+    ((SECONDS >= mouse_armed_at)) && cursor_start=$(hyprctl cursorpos 2>/dev/null)
+    return 1
+  fi
+  [[ $(hyprctl cursorpos 2>/dev/null) != "$cursor_start" ]]
+}
+
+# Omarchy's lock only stops its own screensaver, so stop this one too
+session_locked() {
+  [[ $(omarchy-shell lock isLocked 2>/dev/null) == "true" ]]
+}
+
+while true; do
+  ttfx -i "$banner" \
+    --frame-rate 120 --canvas-width 0 --canvas-height 0 --reuse-canvas --anchor-canvas c --anchor-text c \
+    --no-eol --no-restore-cursor "${effect_args[@]}" &
+
+  while pgrep -t "${tty#/dev/}" -x ttfx >/dev/null; do
+    if read -rn1 -t 1 || ! screensaver_in_focus || mouse_moved || session_locked; then
+      exit_screensaver
+    fi
+  done
+done
